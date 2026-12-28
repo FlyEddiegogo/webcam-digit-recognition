@@ -6,6 +6,7 @@
 |---|---|
 | `webcam_digit_ui.py` | 程式碼 |
 | `mnist_mlp_model.keras` | 訓練好的權重（MLP，MNIST 手寫數字） |
+| `mnist_train.tar.gz` | MNIST 訓練圖片 60,000 張與標籤，解壓縮後使用 |
 
 ## 程式重點
 
