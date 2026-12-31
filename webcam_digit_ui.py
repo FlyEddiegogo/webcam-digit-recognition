@@ -57,14 +57,15 @@ STALE_SEC = 3.0                     # 超過幾秒沒有新畫面，視窗顯示
 RETRY_WAIT_SEC = 2.0                # 斷線後隔幾秒再連
 
 # ============================================================================
-# 辨識設定（數值與正式程式相同）
+# 辨識設定（除了綠框大小，數值與正式程式相同）
 # ============================================================================
 
-ROI_SIZE = 200                                      # 綠框邊長
-ROI_X1 = (FRAME_W - ROI_SIZE) // 2                  # 水平置中
-ROI_Y1 = (FRAME_H - ROI_SIZE) // 2 - 40             # 垂直置中後上移 40
-ROI_X2 = ROI_X1 + ROI_SIZE
-ROI_Y2 = ROI_Y1 + ROI_SIZE
+ROI_BOX = 300                                       # 畫面上綠框的邊長，鏡頭離字卡越近要越大，最大 300
+ROI_SIZE = 200                                      # 辨識用的邊長，綠框內的畫面先縮成這個大小
+ROI_X1 = (FRAME_W - ROI_BOX) // 2                   # 水平置中
+ROI_Y1 = (FRAME_H - ROI_BOX) // 2 - 40              # 垂直置中後上移 40
+ROI_X2 = ROI_X1 + ROI_BOX
+ROI_Y2 = ROI_Y1 + ROI_BOX
 
 CARD_MIN_RATIO = 0.03               # 白色比例低於此值：沒有紙卡
 CARD_FULL_RATIO = 0.05              # 白色比例達到此值：紙卡足夠
@@ -79,8 +80,8 @@ FRAME_ARTIFACT_MAX_BB_RATIO = 0.90  # 外接矩形面積超過此比例視為邊
 BORDER_CLEAR_PX = 14                # 二值化後清除 ROI 最外圈的寬度
 CONFIDENT = 0.80                    # 信心度達到此值顯示綠色，否則黃色
 
-LIGHT_MARGIN = 70                   # 現場光線判斷：綠框往外多看幾個像素
-LIGHT_GAP = 30                      # 緊鄰綠框的這個寬度不當作周圍，字卡通常會超出綠框一點
+LIGHT_MARGIN = 32                   # 現場光線判斷：綠框往外多看幾個像素（縮小後的大小，等於畫面上 48）
+LIGHT_GAP = 20                      # 緊鄰綠框的這個寬度不當作周圍，字卡通常會超出綠框一點（等於畫面上 30）
 LIGHT_COLOR_DIFF = 0.15             # 偏黃程度比周圍低這麼多，才算白色字卡
 LIGHT_INK_RATIO = 0.50              # 亮度低於旁邊紙面的一半，才算筆跡
 
@@ -540,13 +541,21 @@ def mask_ratio(hsv, low, high):
     return np.sum(mask > 0) / mask.size
 
 
+def crop_box(frame, margin=0):
+    """裁切綠框，縮成辨識用的大小；margin 是縮小後要往外多留的像素。"""
+    extra = margin * ROI_BOX // ROI_SIZE                # 換算成畫面上的像素
+    region = frame[ROI_Y1 - extra:ROI_Y2 + extra, ROI_X1 - extra:ROI_X2 + extra]
+    side = ROI_SIZE + margin * 2
+    return cv2.resize(region, (side, side), interpolation=cv2.INTER_AREA)
+
+
 def measure_by_light(frame):
     """
     依現場光線量綠框內的白色、卡其色、深色比例；以綠框周圍的紙板為標準，不用固定顏色。
 
     同樣的光線下，白色字卡一定比紙板不黃，有陰影時也一樣。沒有字卡時框內與周圍相同，白色會接近 0。
     """
-    region = frame[ROI_Y1 - LIGHT_MARGIN:ROI_Y2 + LIGHT_MARGIN, ROI_X1 - LIGHT_MARGIN:ROI_X2 + LIGHT_MARGIN]
+    region = crop_box(frame, LIGHT_MARGIN)
     inside = slice(LIGHT_MARGIN, LIGHT_MARGIN + ROI_SIZE)
     blurred = cv2.GaussianBlur(region, (5, 5), 0).astype(np.float32) + 1.0
     yellow = np.log(blurred[:, :, 2] / blurred[:, :, 0])        # 偏黃程度：紅色與藍色的比，不受明暗影響
@@ -617,7 +626,7 @@ class DigitRecognizer:
             roi_color = cv2.warpPerspective(frame, matrix, (ROI_SIZE, ROI_SIZE))
         else:                               # 找不到紙卡：直接裁切固定綠框
             mode = "fixed"
-            roi_color = frame[ROI_Y1:ROI_Y2, ROI_X1:ROI_X2]
+            roi_color = crop_box(frame)
 
         result = {"mode": mode, "card_quad": card_quad, "digit_present": False, "digit": None,
                   "confidence": 0.0, "distance": None, "edge_ratio": 0.0}
@@ -1539,6 +1548,7 @@ def main():
     logger.info("OpenCV：%s，Keras：%s，NumPy：%s", cv2.__version__, keras.__version__, np.__version__)
     logger.info("模型：%s", MODEL_PATH)
     logger.info("相機：C270（%s），%dx%d", CAM_HW_ID, FRAME_W, FRAME_H)
+    logger.info("綠框：%dx%d，縮成 %dx%d 辨識", ROI_BOX, ROI_BOX, ROI_SIZE, ROI_SIZE)
     logger.info("照片存放：%s", PHOTO_DIR)
     logger.info("log 存放：%s", log_path)
 
